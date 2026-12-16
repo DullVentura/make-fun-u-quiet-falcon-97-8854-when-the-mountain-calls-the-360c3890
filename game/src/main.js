@@ -18,7 +18,7 @@ export function newGame(seed) {
   const world = buildWorld(seed);
   const quest = makeQuest(seed, world);
   const game = {
-    seed, world, quest, turn: 0, over: false, won: false, cause: null,
+    seed, world, quest, turn: 0, over: false, won: false, cause: null, view: 'zoom',
     banner: null, log: [],
     player: {
       x: world.start.x, y: world.start.y, hp: 12, maxHp: 12, rations: 2,
@@ -166,7 +166,9 @@ function frame() { render(ctx, game); }
 frame();
 
 bindKeyboard((action) => {
-  if (action.type === 'new-seed') {
+  if (action.type === 'map') {
+    game.view = game.view === 'pass' ? 'zoom' : 'pass';
+  } else if (action.type === 'new-seed') {
     game = newGame(String(Math.floor(Math.random() * 90000) + 1000));
   } else {
     takeTurn(game, action);
