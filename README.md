@@ -10,8 +10,10 @@ relic, break a curse, or drive out a beast) with a true waystone clue.
 Gear found in the pass gates the danger: crampons for ice, rope for chasms,
 a storm lantern for curse fog, a wool cloak for blizzard, salt and a bell
 hammer as verbs. Every ordinary enemy telegraphs its intent a turn early —
-red tiles, named counters — so each encounter is a tactical choice: step
-aside, anchor, feed it, lure it into rock, or spend gear. Finish the quest
+red tiles stamped with their damage, and a panel that prices every counter
+in HP and gear charges — step aside (a dodged charge overshoots into rock),
+anchor and halve it, flare, salt, feed, or take the hit. The view zooms the
+region you stand in; `m` flips to the whole nine-region pass. Finish the quest
 and the pass changes (avalanche, floodwater, fresh wolves, a shaken-open
 shortcut) for the walk home. Death ends the run, and the run reports its
 outcome.
@@ -26,7 +28,7 @@ node serve.ts
 ```
 
 Keys: arrows/WASD move or bump-strike · `.` wait · `1` salt · `2` lantern
-flare · `3` anchor · `4` bell hammer · `f` feed a beast · `e` eat · `n` new seed.
+flare · `3` anchor · `4` bell hammer · `f` feed a beast · `e` eat · `m` map/zoom · `n` new seed.
 
 Source layout: `game/src/config.js` (tables), `random.js` (seeded dice),
 `world.js` (nine regions + the changed pass), `quest.js` (quest + true
