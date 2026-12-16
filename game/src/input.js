@@ -12,6 +12,7 @@ const MOVES = {
 export function readKey(event) {
   const key = event.key;
   if (key === 'n' || key === 'N') return { type: 'new-seed' };
+  if (key === 'm' || key === 'M') return { type: 'map' };
   if (MOVES[key]) return { type: 'move', dx: MOVES[key][0], dy: MOVES[key][1] };
   if (key === '.' || key === ' ') return { type: 'wait' };
   if (key === '1') return { type: 'salt' };
