@@ -51,6 +51,7 @@ export function planIntents(game) {
     } else if (d === 1) {
       e.intent = 'BITE'; e.intentTiles = [{ x: p.x, y: p.y }];
     }
+    e.intentDir = { dx, dy };
     if (dx) e.facing = dx > 0 ? 'east' : 'west';
   }
 }
@@ -79,6 +80,70 @@ function brushTiles(game, e) {
 
 // The panel's choice line for one telegraphed intent: what happens, and
 // the counters the player actually holds right now.
+// The priced choice table for the panel: every counter the player holds,
+// costed in HP, gear charges and position, computed from live state.
+export function choiceRows(game) {
+  const p = game.player;
+  const intents = game.world.enemies
+    .filter((e) => e.intent && enemyHp(e) > 0
+      && e.intentTiles.some((t) => t.x === p.x && t.y === p.y))
+    .sort((a, b) => dist(a, p) - dist(b, p));
+  const rows = [];
+  if (!intents.length) {
+    rows.push({ key: 'MOVE', color: '#7dffb0',
+      text: '0 HP if geared. A hazard without its gear bites −1 HP a turn.' });
+    rows.push({ key: '^ HIGH', color: '#ffd76a',
+      text: 'Strike from high ground: 3 dmg instead of 2 — position is damage.' });
+    rows.push({ key: '[e] EAT', color: '#ffd76a',
+      text: `+4 HP for 1 ration (${p.rations} held), but the turn still passes.` });
+    rows.push({ key: '[M] MAP', color: '#93a5c4',
+      text: 'Whole nine-region pass: quest *, gear caches, gates +, home X.' });
+    return rows;
+  }
+  const dmgOf = (e) => (e.intent === 'SNATCH' ? 0 : ENEMIES[e.kind].dmg);
+  const total = intents.reduce((sum, e) => sum + dmgOf(e), 0);
+  const charger = intents.find((e) => e.intent === 'CHARGE' || e.intent === 'LUNGE');
+  let smash = '';
+  for (const c of intents.filter((e) => e.intent === 'CHARGE' || e.intent === 'LUNGE')) {
+    const dx = Math.sign(p.x - c.x), dy = Math.sign(p.y - c.y);
+    const end = c.intentTiles[c.intentTiles.length - 1];
+    const beyond = end && tileAt(game.world, end.x + dx, end.y + dy);
+    if (beyond && (TILES[beyond] || {}).solid) {
+      smash = ` ${ENEMIES[c.kind].name} smashes rock: −2 HP, stunned.`;
+      break;
+    }
+  }
+  rows.push({ key: 'STEP →', color: '#7dffb0',
+    text: `Off the red: 0 HP.${smash}${tileAt(game.world, p.x, p.y) === '^'
+      ? ' You give up ^ (strike 3 → 2).' : ''}` });
+  if (p.gear.rope) {
+    const halved = intents.reduce((sum, e) => sum + Math.ceil(dmgOf(e) / 2), 0);
+    rows.push({ key: '[3] ANCHOR', color: '#d8b06a',
+      text: `Brace: −${halved} HP instead of −${total}, no knockback, keep your tile.` });
+  }
+  if (p.gear.lantern > 0) {
+    rows.push({ key: '[2] FLARE', color: '#ffd76a',
+      text: `−1 oil (${p.gear.lantern} → ${p.gear.lantern - 1}): every foe within 4 blind 3 turns, 0 HP.` });
+  }
+  const beast = intents.find((e) => e.kind === 'wolf' || e.kind === 'crow');
+  const others = intents.filter((e) => e !== beast)
+    .reduce((sum, e) => sum + dmgOf(e), 0);
+  if (beast && p.gear.salt > 0) {
+    rows.push({ key: '[1] SALT', color: '#ffffff',
+      text: `−1 salt (${p.gear.salt} → ${p.gear.salt - 1}): ${ENEMIES[beast.kind].name} scatters`
+        + `${others ? `, but the rest still lands −${others} HP` : ', 0 HP'}.` });
+  } else if (beast && p.rations > 0) {
+    rows.push({ key: '[f] FEED', color: '#ffb04a',
+      text: `−1 ration (${p.rations} → ${p.rations - 1}): ${ENEMIES[beast.kind].name} eats and leaves`
+        + `${others ? `, but the rest still lands −${others} HP` : ', 0 HP'}.` });
+  }
+  const snatch = intents.some((e) => e.intent === 'SNATCH');
+  rows.push({ key: '[.] STAY', color: '#ff7a6a',
+    text: `Take it: −${total} HP (HP ${p.hp} → ${Math.max(0, p.hp - total)})`
+      + `${charger ? ' + knockback' : ''}${snatch ? ' + lose 1 ration' : ''}.` });
+  return rows.slice(0, 5);
+}
+
 export function intentAdvice(game, e) {
   const p = game.player;
   const counters = ['step off the red'];
@@ -97,13 +162,16 @@ export function intentAdvice(game, e) {
 // log lines; damage to the player goes through hurtPlayer in main.js.
 export function resolveEnemies(game, hurtPlayer, log) {
   const p = game.player;
+  const startX = p.x, startY = p.y; // red tiles were aimed here: all land
+  game._knocked = false;
   for (const e of game.world.enemies) {
     if (enemyHp(e) <= 0) continue;
     if (e.blind > 0) e.blind -= 1;
     if (e.stunned > 0) { e.stunned -= 1; continue; }
     if (e.fed) { flee(game, e); continue; }
-    const hitsPlayer = e.intentTiles.some((t) => t.x === p.x && t.y === p.y);
+    const hitsPlayer = e.intentTiles.some((t) => t.x === startX && t.y === startY);
     if (e.intent && hitsPlayer) strike(game, e, hurtPlayer, log);
+    else if (e.intent === 'CHARGE' || e.intent === 'LUNGE') overshoot(game, e, log);
     else if (e.intent === 'FREEZE' || e.intent === 'IGNITE') spread(game, e, log);
     else if (!e.intent) moveToward(game, e);
     e.intent = null; e.intentTiles = [];
@@ -119,20 +187,44 @@ function strike(game, e, hurtPlayer, log) {
     return;
   }
   if (e.intent === 'LUNGE' || e.intent === 'CHARGE') {
-    const dx = Math.sign(p.x - e.x), dy = Math.sign(p.y - e.y);
+    const { dx, dy } = e.intentDir || { dx: Math.sign(p.x - e.x), dy: Math.sign(p.y - e.y) };
     // Lured into rock, a charging ram stuns itself: terrain as a weapon.
     const beyond = tileAt(game.world, p.x + dx, p.y + dy);
     hurtPlayer(dmg, `the ${ENEMIES[e.kind].name}’s ${e.intent.toLowerCase()}`);
     if (p.anchored > 0) log('Anchored — the hit lands but you do not move.');
-    else knockback(game, dx, dy, hurtPlayer, log);
+    else if (!game._knocked) { game._knocked = true; knockback(game, dx, dy, hurtPlayer, log); }
     if (e.kind === 'ram' && (TILES[beyond] || {}).solid) {
       e.stunned = 2; e.hp -= 2; log('The ram’s charge carries it into rock — stunned!');
     }
-    e.x = p.x - dx; e.y = p.y - dy;
+    // The charger ends on the red tile just short of where you stood.
+    const short = e.intentTiles[e.intentTiles.length - 2];
+    if (short && !occupied(game, short.x, short.y, e)) { e.x = short.x; e.y = short.y; }
     return;
   }
   hurtPlayer(dmg, `the ${ENEMIES[e.kind].name}`);
   if (e.intent === 'TOLL') log('The sentinel tolls; the sound goes through your teeth.');
+}
+
+// A dodged charge does not stop: the beast overshoots along its red line,
+// and rock at the end of the line stuns it. Stepping aside is a weapon.
+function overshoot(game, e, log) {
+  const p = game.player;
+  const { dx, dy } = e.intentDir || { dx: Math.sign(p.x - e.x), dy: Math.sign(p.y - e.y) };
+  let tx = e.x, ty = e.y;
+  for (const t of e.intentTiles) {
+    if ((TILES[tileAt(game.world, t.x, t.y)] || {}).solid) break;
+    if (t.x === p.x && t.y === p.y) break;
+    tx = t.x; ty = t.y;
+  }
+  e.x = tx; e.y = ty;
+  const beyond = tileAt(game.world, tx + dx, ty + dy);
+  if ((TILES[beyond] || {}).solid) {
+    e.stunned = 2; enemyHp(e); e.hp -= 2;
+    log(`The ${ENEMIES[e.kind].name} overshoots into rock — −2 HP, stunned!`);
+    if (e.hp <= 0) { p.kills += 1; log(`The ${ENEMIES[e.kind].name} falls.`); }
+  } else {
+    log(`The ${ENEMIES[e.kind].name} lunges past you into empty snow.`);
+  }
 }
 
 function knockback(game, dx, dy, hurtPlayer, log) {
